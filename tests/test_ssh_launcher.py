@@ -56,3 +56,21 @@ class SshLauncherTest(unittest.TestCase):
         self.assertIn("line_follow.py", result.detail)
         client.connect.assert_called_once()
         client.close.assert_called_once()
+
+    def test_blank_timeout_is_not_an_empty_failure(self) -> None:
+        client = mock.Mock()
+        client.connect.side_effect = TimeoutError()
+        fake_paramiko = mock.Mock()
+        fake_paramiko.SSHClient.return_value = client
+        fake_paramiko.AutoAddPolicy.return_value = object()
+
+        with mock.patch.dict("sys.modules", {"paramiko": fake_paramiko}):
+            with self.assertRaises(SshLaunchError) as raised:
+                launch_remote_script(
+                    SshTarget("192.168.2.145", "nvidia", "secret"),
+                    "echo 1",
+                    "quick_start_qbot_platform.py",
+                )
+        message = str(raised.exception)
+        self.assertIn("timed out", message)
+        self.assertNotEqual(message.strip(), "SSH to 192.168.2.145 failed:")

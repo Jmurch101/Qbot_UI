@@ -50,6 +50,7 @@ class ConnectionPanel(QWidget):
     execute_requested = Signal()
     start_requested = Signal()
     disconnect_requested = Signal()
+    standby_requested = Signal()
     open_platform_requested = Signal()
     task_changed = Signal(str)
 
@@ -215,6 +216,14 @@ class ConnectionPanel(QWidget):
         self._open_platform.setMinimumHeight(48)
         self._open_platform.clicked.connect(self.open_platform_requested.emit)
 
+        self._standby = QPushButton("Standby QBot")
+        self._standby.setObjectName("standbyButton")
+        self._standby.setMinimumHeight(48)
+        self._standby.setToolTip(
+            "Interrupt the robot script and unload the driver so the light leaves the blinking run state."
+        )
+        self._standby.clicked.connect(self.standby_requested.emit)
+
         self._disconnect = QPushButton("EMERGENCY DISCONNECT")
         self._disconnect.setObjectName("emergencyDisconnectButton")
         self._disconnect.setVisible(False)
@@ -225,6 +234,7 @@ class ConnectionPanel(QWidget):
         self._actions_layout.setContentsMargins(0, 0, 0, 0)
         self._actions_layout.setSpacing(10)
         self._actions_layout.addWidget(self._start, 2)
+        self._actions_layout.addWidget(self._standby, 1)
         self._actions_layout.addWidget(self._open_platform, 1)
 
         self.footer = QWidget()
@@ -294,13 +304,15 @@ class ConnectionPanel(QWidget):
             "NETWORK: CONNECTED" if listening else "NETWORK: DISCONNECTED"
         )
         if listening:
-            self._start.setText("STOP listeners (disconnect)")
+            self._start.setText("STOP — standby QBot")
             self._start.setObjectName("emergencyDisconnectButton")
+            self._standby.setVisible(False)
             self._set_panel_state("listeners", True)
             self._set_panel_state("activity", True)
         else:
             self._start.setText("START — listen + run script on QBot")
             self._start.setObjectName("startListenersButton")
+            self._standby.setVisible(True)
             self._set_panel_state("listeners", False)
         self.style().unpolish(self._start)
         self.style().polish(self._start)
@@ -337,6 +349,7 @@ class ConnectionPanel(QWidget):
         if not self._listening:
             self._start.setEnabled(enabled)
         self._execute.setEnabled(enabled and not self._listening)
+        self._standby.setEnabled(enabled)
         self._open_platform.setEnabled(True)
 
     def apply_breakpoint(self, width: int) -> None:
@@ -356,7 +369,9 @@ class ConnectionPanel(QWidget):
         else:
             self._actions_layout.setDirection(QBoxLayout.Direction.LeftToRight)
         self._actions_layout.addWidget(self._start, 2)
+        self._actions_layout.addWidget(self._standby, 1)
         self._actions_layout.addWidget(self._open_platform, 1)
+        self._standby.setVisible(not self._listening)
 
     def _on_start_or_disconnect(self) -> None:
         if self._listening:

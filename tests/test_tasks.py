@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import subprocess
 import unittest
 from pathlib import Path
 
-from qbotui.tasks import DESKTOP_REMOTE_ROOT, QUANSER_REMOTE_ROOT, TaskCatalog
+from qbotui.tasks import DESKTOP_REMOTE_ROOT, QUANSER_REMOTE_ROOT, TaskCatalog, rewrite_ip_host
 
 
 class TaskCatalogTest(unittest.TestCase):
@@ -42,15 +44,44 @@ class TaskCatalogTest(unittest.TestCase):
 
     def test_remote_command_targets_quanser_lab_folder(self) -> None:
         task = TaskCatalog.PLAY
-        command = task.remote_command
+        command = task.remote_command("192.168.2.204")
         self.assertIn(QUANSER_REMOTE_ROOT, command)
         self.assertIn("play_qbot/hardware/python", command)
         self.assertIn("play.py", command)
         self.assertIn("python3", command)
+        encoded_ip = base64.b64encode(
+            b"ipHost, ipDriver = '192.168.2.204', 'localhost'"
+        ).decode()
+        self.assertIn(encoded_ip, command)
+        self.assertIn("os.fork()", command)
+        self.assertIn("/tmp/qbotui_play.pid", command)
+        self.assertIn("/tmp/qbotui_play.py", command)
         startup = TaskCatalog.STARTUP
         self.assertEqual(startup.remote_dir, DESKTOP_REMOTE_ROOT)
-        self.assertIn("/home/nvidia/Desktop", startup.remote_command)
-        self.assertIn("quick_start_qbot_platform.py", startup.remote_command)
+        startup_command = startup.remote_command("192.168.2.204")
+        self.assertIn("/home/nvidia/Desktop", startup_command)
+        self.assertIn("quick_start_qbot_platform.py", startup_command)
+        self.assertIn("/tmp/qbotui_startup.pid", startup_command)
+        subprocess.run(["bash", "-n", "-c", startup_command], check=True)
+        stop = startup.remote_stop_command()
+        self.assertIn("kill -INT", stop)
+        self.assertIn("quarc_run -q", stop)
+        self.assertIn("/tmp/qbotui_startup.pid", stop)
+        subprocess.run(["bash", "-n", "-c", stop], check=True)
+
+    def test_rewrite_ip_host_on_every_lab_script(self) -> None:
+        root = Path(__file__).resolve().parents[1] / "Quanser"
+        laptop = "192.168.2.204"
+        for task in TaskCatalog.ALL:
+            if task.key == "startup":
+                script = root / task.startup_script
+            else:
+                script = root / task.resource_path / task.startup_script
+            original = script.read_text()
+            updated = rewrite_ip_host(original, laptop)
+            self.assertIn(f"ipHost, ipDriver = '{laptop}', 'localhost'", updated)
+            self.assertNotEqual(original, updated)
+            self.assertIn("ipHost, ipDriver =", original)
 
     def test_local_quanser_scripts_exist(self) -> None:
         root = Path(__file__).resolve().parents[1] / "Quanser"

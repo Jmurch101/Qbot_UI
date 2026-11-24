@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import time
+
 from PySide6.QtCore import QObject, Signal
 
 from qbotui.bind_policy import BindPolicy, BindRejected
 from qbotui.contract import ProbeContract, ProbeStream
-from qbotui.probe_server import ProbeServer
+from qbotui.probe_server import PortState, ProbeServer
 
 
 class Viewer(QObject):
@@ -73,6 +75,39 @@ class Viewer(QObject):
         if current is not None and current != candidate:
             self._policy.release()
         return self._policy.confirm(candidate)
+
+    def wait_until_listening(self, timeout: float = 5.0) -> None:
+        """Block until every active port is accepting connections.
+
+        The robot script dials once these ports are waiting and then retries
+        from its own loop. Starting that script before bind finishes makes the
+        first dial miss this PC.
+        """
+        if not self._active:
+            raise BindRejected("Listeners are not started")
+        deadline = time.monotonic() + timeout
+        labels = [label for label in self._stream_order if label in self._active_labels]
+        while True:
+            if not self._active:
+                raise BindRejected("Listeners were stopped before they were waiting")
+            failed: list[str] = []
+            waiting: list[str] = []
+            for label in labels:
+                server = self._servers[label]
+                state = server.state
+                if state == PortState.BIND_FAILURE:
+                    failed.append(f"{label} ({server.port})")
+                elif state not in (PortState.LISTENING, PortState.CONNECTED):
+                    waiting.append(label)
+            if failed:
+                raise BindRejected("Listener failed to bind: " + ", ".join(failed))
+            if not waiting:
+                return
+            if time.monotonic() >= deadline:
+                raise BindRejected(
+                    "Listeners are not waiting yet: " + ", ".join(waiting)
+                )
+            time.sleep(0.05)
 
     def start(self) -> None:
         if self._active:

@@ -112,6 +112,12 @@ QLabel#mutedLabel {{
     font-size: 12px;
 }}
 
+QLabel#feedCaption {{
+    color: {WHITE};
+    font-size: 12px;
+    font-weight: 600;
+}}
+
 QLabel#platformInfoLine {{
     color: {WHITE};
     font-size: 13px;
@@ -311,7 +317,7 @@ QPushButton#openPlatformButton {{
 }}
 
 QPushButton#dangerButton, QPushButton#disconnectButton,
-QPushButton#emergencyDisconnectButton {{
+QPushButton#emergencyDisconnectButton, QPushButton#standbyButton {{
     background-color: #8B1E1E;
     border: 1px solid #A52A2A;
     color: {WHITE};
@@ -320,7 +326,7 @@ QPushButton#emergencyDisconnectButton {{
 }}
 
 QPushButton#dangerButton:hover, QPushButton#disconnectButton:hover,
-QPushButton#emergencyDisconnectButton:hover {{
+QPushButton#emergencyDisconnectButton:hover, QPushButton#standbyButton:hover {{
     background-color: #A52A2A;
 }}
 

@@ -22,6 +22,12 @@ class FeedTile(QWidget):
         self._frame = QWidget()
         self._frame.setObjectName("viewerCard")
 
+        self._caption = QLabel(label)
+        self._caption.setObjectName("feedCaption")
+        self._caption.setWordWrap(True)
+        self._state = QLabel("no image yet")
+        self._state.setObjectName("mutedLabel")
+
         self._view = QLabel()
         self._view.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._view.setMinimumSize(100, 70)
@@ -31,9 +37,11 @@ class FeedTile(QWidget):
         self._view.setPixmap(self._placeholder)
 
         inner = QVBoxLayout(self._frame)
-        inner.setContentsMargins(6, 6, 6, 6)
-        inner.setSpacing(0)
+        inner.setContentsMargins(8, 6, 8, 6)
+        inner.setSpacing(4)
+        inner.addWidget(self._caption)
         inner.addWidget(self._view, 1)
+        inner.addWidget(self._state)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -46,9 +54,17 @@ class FeedTile(QWidget):
     def set_detail(self, text: str) -> None:
         tip = f"{self._label} · {text}" if text else self._label
         self._view.setToolTip(tip)
+        self._caption.setToolTip(tip)
+        if text:
+            self._state.setText(text)
 
     def show_frame(self, image: QImage) -> None:
+        # Grayscale8 pixmaps often paint as an empty tile on macOS.
+        if image.format() == QImage.Format.Format_Grayscale8:
+            image = image.convertToFormat(QImage.Format.Format_RGB888)
         self._last_image = image.copy()
+        if self._state.text() in ("", "no image yet"):
+            self._state.setText("receiving")
         self._paint_current()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -72,7 +88,7 @@ class FeedTile(QWidget):
             pixmap.scaled(
                 target,
                 Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.FastTransformation,
+                Qt.TransformationMode.SmoothTransformation,
             )
         )
 
@@ -92,11 +108,5 @@ class FeedTile(QWidget):
         lens = max(body_h // 2, 8)
         painter.drawEllipse(cx - lens // 2, cy - lens // 2, lens, lens)
         painter.drawEllipse(cx + body_w - 4, cy - body_h // 2 - 6, 10, 8)
-        painter.setPen(QColor(140, 180, 220))
-        painter.drawText(
-            pixmap.rect().adjusted(0, body_h + 12, 0, 0),
-            Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop,
-            self._label,
-        )
         painter.end()
         return pixmap

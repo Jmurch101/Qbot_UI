@@ -10,6 +10,19 @@ from qbotui.contract import ProbeContract, ProbeStream
 from qbotui.depth_shade import DepthShade
 
 
+def _brighten_dark_gray(plane: np.ndarray) -> tuple[np.ndarray, str]:
+    """Lift a nearly black camera frame so the picture is visible.
+
+    A flat or already bright frame is left unchanged. Lidar rasters do not
+    come through here.
+    """
+    peak = int(plane.max())
+    if peak == 0 or peak >= 48:
+        return plane, ""
+    lifted = np.clip(plane.astype(np.float32) * (200.0 / peak), 0, 255).astype(np.uint8)
+    return np.ascontiguousarray(lifted), f"display brightened from peak {peak}"
+
+
 class PresentedFrame:
     """One Qt image and an optional caption for the feed that produced it."""
 
@@ -109,7 +122,9 @@ class FrameCodec:
         if stream.kind == "depth" or stream.port == ProbeContract.DEPTH.port:
             shaded = self._depth_shade.shade(decoded)
             return PresentedFrame(self.qimage_from_rgb(shaded.image), shaded.detail)
-        return PresentedFrame(self.qimage_from_gray(decoded))
+        plane = decoded.reshape(decoded.shape[0], decoded.shape[1])
+        plane, detail = _brighten_dark_gray(plane)
+        return PresentedFrame(self.qimage_from_gray(plane), detail)
 
     def frame_to_qimage(self, stream: ProbeStream, payload: bytes) -> QImage:
         return self.present(stream, payload).image

@@ -11,12 +11,12 @@ class Coach(QWidget):
     """Show task windows, startup script, and Connect order including SSH."""
 
     RULES = (
-        "ipHost in the robot copy must be the PC address shown here.",
+        "START copies the lab script to /tmp with ipHost set to the PC address shown here. The original file is not changed.",
         "On the robot, ipDriver stays localhost.",
         "Do not start the task script on this Windows PC.",
         "Do not run the lab observer.py while this viewer is listening.",
         "Connect starts PC listeners, then starts the task script on the SSH device.",
-        "Disconnect stops the PC listeners only. It does not stop the robot script.",
+        "STOP closes the PC listeners, interrupts the robot script, and unloads the driver.",
     )
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -63,7 +63,7 @@ class Coach(QWidget):
             "4. Connect starts listeners for this task's ports, then SSHs to run the startup script.",
             f"5. Remote command directory: {task.remote_dir}",
             f"6. Remote script: python3 {task.startup_script}",
-            "7. Disconnect stops the PC listeners only.",
+            "7. STOP closes the listeners and puts the QBot driver in standby.",
         )
         lines = [
             "Task startup",

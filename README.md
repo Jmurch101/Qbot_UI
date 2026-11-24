@@ -66,7 +66,7 @@ Port `18888` is the robot's own driver. This viewer does not open it.
 
 ## Stop
 
-**Stop** closes these PC viewer servers only. It is not a hardware e-stop. Closing the window does not stop the wheels, unload the QUARC model, or release the gamepad. After the robot script has connected, it can keep applying the Logitech F710. Right bumper, or Ctrl+C in the robot script's terminal, is how that script leaves its loop. The robot script stops its own loop at 90 seconds.
+**Stop** closes the PC listeners, interrupts the robot script, and unloads the QUARC driver (`quarc_run -q`) so the platform light leaves the blinking run state. It is not a hardware e-stop and it does not send a separate zero wheel command. Right bumper is how to leave the loop immediately while the robot is moving. If Stop is not pressed, the robot script still ends its own loop at 90 seconds and would otherwise leave the driver loaded.
 
 This milestone does not use SSH.
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtGui import QCloseEvent, QResizeEvent
 from PySide6.QtWidgets import QMainWindow, QStackedWidget, QVBoxLayout, QWidget
@@ -13,7 +15,7 @@ from qbotui.feed_workspace import FeedWorkspace
 from qbotui.frame_codec import FrameCodec
 from qbotui.interface_directory import InterfaceDirectory
 from qbotui.platform_screen import PlatformScreen
-from qbotui.ssh_launcher import SshLaunchError, SshTarget, launch_remote_script
+from qbotui.ssh_launcher import SshLaunchError, SshTarget, launch_remote_script, run_remote_command
 from qbotui.tasks import TaskCatalog, TaskProfile
 from qbotui.theme import CONTROL_CENTER_QSS
 from qbotui.viewer import Viewer
@@ -33,21 +35,48 @@ class _FrameSink(QObject):
 
 
 class _SshStartWorker(QThread):
-    """Run the SSH task start off the GUI thread."""
+    """Wait until PC listeners are accepting, then start the task over SSH."""
 
     succeeded = Signal(str)
     failed = Signal(str)
+    progress = Signal(str)
 
-    def __init__(self, target: SshTarget, task: TaskProfile, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        target: SshTarget,
+        task: TaskProfile,
+        viewer: Viewer,
+        ip_host: str,
+        cancel: threading.Event,
+        parent: QObject | None = None,
+    ) -> None:
         super().__init__(parent)
         self._target = target
         self._task = task
+        self._viewer = viewer
+        self._ip_host = ip_host
+        self._cancel = cancel
 
     def run(self) -> None:
         try:
+            self._viewer.wait_until_listening(5.0)
+        except BindRejected as exc:
+            self.failed.emit(str(exc))
+            return
+        except Exception as exc:
+            self.failed.emit(f"Listeners did not start waiting: {exc}")
+            return
+        self.progress.emit(
+            f"Listeners are waiting on {self._ip_host}. "
+            f"Starting {self._task.startup_script} on {self._target.host}…"
+        )
+        if self._cancel.is_set():
+            self.failed.emit("Start cancelled before the QBot script was launched.")
+            return
+        try:
             result = launch_remote_script(
                 self._target,
-                self._task.remote_command,
+                self._task.remote_command(self._ip_host),
                 self._task.startup_script,
             )
         except SshLaunchError as exc:
@@ -56,7 +85,56 @@ class _SshStartWorker(QThread):
         except Exception as exc:
             self.failed.emit(f"SSH start failed: {exc}")
             return
-        self.succeeded.emit(result.detail)
+        self.succeeded.emit(
+            f"{result.detail}. QBot dials ipHost {self._ip_host}."
+        )
+
+
+class _SshStopWorker(QThread):
+    """Interrupt the lab script and unload the platform driver."""
+
+    succeeded = Signal(str)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        target: SshTarget,
+        task: TaskProfile,
+        start_worker: QThread | None = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._target = target
+        self._task = task
+        self._start_worker = start_worker
+
+    def run(self) -> None:
+        previous = self._start_worker
+        if previous is not None and previous.isRunning():
+            previous.wait(20000)
+        try:
+            exit_status, out, err = run_remote_command(
+                self._target,
+                self._task.remote_stop_command(),
+                timeout=25,
+            )
+        except SshLaunchError as exc:
+            self.failed.emit(str(exc))
+            return
+        except Exception as exc:
+            self.failed.emit(f"QBot standby failed: {exc}")
+            return
+        if exit_status != 0:
+            detail = err or out or f"exit {exit_status}"
+            self.failed.emit(
+                "Listeners are closed, but the QBot driver may still be running: "
+                + detail
+            )
+            return
+        self.succeeded.emit(
+            "QBot script stopped and driver unloaded. "
+            "The platform light should leave the blinking run state."
+        )
 
 
 class QbotMainWindow(QMainWindow):
@@ -76,7 +154,9 @@ class QbotMainWindow(QMainWindow):
         self._viewer = Viewer(self._policy, parent=self)
         self._device_name: str | None = None
         self._task = TaskCatalog.default()
-        self._ssh_worker: _SshStartWorker | None = None
+        self._ssh_worker: QThread | None = None
+        self._cancel_start = threading.Event()
+        self._robot_armed = False
 
         self._connection = ConnectionPanel()
         self._connection.refresh_requested.connect(self._reload_addresses)
@@ -84,6 +164,7 @@ class QbotMainWindow(QMainWindow):
         self._connection.execute_requested.connect(self._execute_task)
         self._connection.start_requested.connect(self._connect_session)
         self._connection.disconnect_requested.connect(self._disconnect_session)
+        self._connection.standby_requested.connect(self._standby_robot)
         self._connection.open_platform_requested.connect(lambda: self._show_screen(1))
         self._connection.task_changed.connect(self._on_task_changed)
         self._address_list = self._connection.address_chooser
@@ -176,7 +257,10 @@ class QbotMainWindow(QMainWindow):
             self._workspace.set_detail(tile_label, presented.detail)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        self._cancel_ssh_worker()
+        self._disconnect_session()
+        worker = self._ssh_worker
+        if worker is not None and worker.isRunning():
+            worker.wait(20000)
         self._workspace.shutdown()
         self._viewer.stop()
         event.accept()
@@ -257,7 +341,7 @@ class QbotMainWindow(QMainWindow):
 
     def _connect_session(self) -> None:
         if self._ssh_worker is not None and self._ssh_worker.isRunning():
-            self._show_note("SSH start is already in progress.")
+            self._show_note("A QBot SSH command is already in progress.")
             return
         ssh_target = self._connection.ssh_target()
         if not ssh_target.host:
@@ -276,6 +360,7 @@ class QbotMainWindow(QMainWindow):
         try:
             self._viewer.set_streams(task.streams())
             self._viewer.start()
+            self._robot_armed = True
         except BindRejected as exc:
             self._show_note(str(exc))
             self._sync_controls()
@@ -284,25 +369,65 @@ class QbotMainWindow(QMainWindow):
         robot = self._connection.current_robot()
         name = robot.name if robot else self._device_name
         self._connection.set_confirmed(name, self._viewer.confirmed_address)
+        ip_host = self._viewer.confirmed_address
+        assert ip_host is not None
         self._show_note(
-            f"Listeners up on {self._viewer.confirmed_address}. "
-            f"Starting {task.startup_script} on {ssh_target.host}…"
+            f"Opening listeners on {ip_host}. "
+            f"{task.startup_script} starts only after they are waiting."
         )
         self._sync_controls()
         self._connection.set_session_enabled(False)
         self._show_screen(1)
 
-        worker = _SshStartWorker(ssh_target, task, parent=self)
+        self._cancel_start.clear()
+        worker = _SshStartWorker(
+            ssh_target,
+            task,
+            self._viewer,
+            ip_host,
+            self._cancel_start,
+            parent=self,
+        )
+        worker.progress.connect(self._show_note)
         worker.succeeded.connect(self._on_ssh_succeeded)
         worker.failed.connect(self._on_ssh_failed)
         worker.finished.connect(self._on_ssh_finished)
         self._ssh_worker = worker
         worker.start()
 
+    def _standby_robot(self) -> None:
+        """Unload the driver even if this window did not start the current session."""
+        self._robot_armed = True
+        self._disconnect_session()
+
     def _disconnect_session(self) -> None:
-        self._cancel_ssh_worker()
+        if isinstance(self._ssh_worker, _SshStopWorker) and self._ssh_worker.isRunning():
+            self._show_note("QBot standby is already in progress.")
+            return
+        self._cancel_start.set()
+        previous = self._ssh_worker
+        armed = self._robot_armed
+        self._robot_armed = False
+        self._release_ssh_worker()
         self._viewer.stop()
-        self._show_note("Disconnected · PC listeners stopped.")
+        target = self._connection.ssh_target()
+        if not armed:
+            self._show_note("Listeners closed.")
+            self._sync_controls()
+            return
+        if not target.host or not target.username:
+            self._show_note("Listeners closed. No QBot SSH target was set, so the driver was left as-is.")
+            self._sync_controls()
+            return
+        self._show_note(
+            "Listeners closed. Stopping the QBot script and unloading the driver…"
+        )
+        worker = _SshStopWorker(target, self._task, previous, parent=self)
+        worker.succeeded.connect(self._on_ssh_succeeded)
+        worker.failed.connect(self._on_ssh_failed)
+        worker.finished.connect(self._on_ssh_finished)
+        self._ssh_worker = worker
+        worker.start()
         self._sync_controls()
 
     @Slot(str)
@@ -312,20 +437,30 @@ class QbotMainWindow(QMainWindow):
     @Slot(str)
     def _on_ssh_failed(self, message: str) -> None:
         self._show_note(message)
-        self._show_screen(0)
 
     @Slot()
     def _on_ssh_finished(self) -> None:
         self._ssh_worker = None
         self._sync_controls()
 
-    def _cancel_ssh_worker(self) -> None:
+    def _release_ssh_worker(self) -> None:
         worker = self._ssh_worker
         if worker is None:
             return
-        if worker.isRunning():
-            worker.wait(1000)
         self._ssh_worker = None
+        for signal_name, slot in (
+            ("succeeded", self._on_ssh_succeeded),
+            ("failed", self._on_ssh_failed),
+            ("finished", self._on_ssh_finished),
+            ("progress", self._show_note),
+        ):
+            signal = getattr(worker, signal_name, None)
+            if signal is None:
+                continue
+            try:
+                signal.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
 
     def _sync_controls(self) -> None:
         locked = self._viewer.listeners_active

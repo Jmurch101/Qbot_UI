@@ -1,6 +1,7 @@
 """Start a robot task script over SSH with Paramiko only."""
 from __future__ import annotations
 
+import socket
 from dataclasses import dataclass
 
 
@@ -25,27 +26,41 @@ class SshLaunchResult:
 
 
 def _friendly_ssh_error(host: str, exc: Exception) -> str:
-    text = str(exc).lower()
-    if "no route" in text or "network is unreachable" in text:
-        return (
-            f"SSH to {host} failed: no route to the QBot. "
-            "Rejoin Quanser_UVS Wi‑Fi (en0), confirm ping works, then retry."
-        )
-    if "timed out" in text or "timeout" in text:
+    # socket.timeout / TimeoutError often stringify to an empty message,
+    # which used to surface as "SSH to <host> failed:" with nothing after it.
+    if isinstance(exc, (TimeoutError, socket.timeout)):
         return (
             f"SSH to {host} failed: timed out. "
             "QBot may be off, on another IP, or Wi‑Fi client isolation is blocking you."
         )
-    if "authentication" in text or "auth fail" in text or "permission denied" in text:
+    text = str(exc).strip()
+    lowered = text.lower()
+    if "no route" in lowered or "network is unreachable" in lowered:
+        return (
+            f"SSH to {host} failed: no route to the QBot. "
+            "Rejoin Quanser_UVS Wi‑Fi (en0), confirm ping works, then retry."
+        )
+    if "timed out" in lowered or "timeout" in lowered:
+        return (
+            f"SSH to {host} failed: timed out. "
+            "QBot may be off, on another IP, or Wi‑Fi client isolation is blocking you."
+        )
+    if "authentication" in lowered or "auth fail" in lowered or "permission denied" in lowered:
         return (
             f"SSH to {host} failed: login rejected. "
             "Enter the nvidia password in the SSH password field (or set up a key)."
         )
-    return f"SSH to {host} failed: {exc}"
+    if not text:
+        return f"SSH to {host} failed: {type(exc).__name__}"
+    return f"SSH to {host} failed: {text}"
 
 
-def launch_remote_script(target: SshTarget, remote_command: str, script_name: str) -> SshLaunchResult:
-    """Open an SSH session and start the task script on the device."""
+def run_remote_command(
+    target: SshTarget,
+    remote_command: str,
+    timeout: float = 20,
+) -> tuple[int, str, str]:
+    """Run one remote shell command and return exit status, stdout, and stderr."""
     host = target.host.strip()
     username = target.username.strip()
     if not host:
@@ -73,17 +88,24 @@ def launch_remote_script(target: SshTarget, remote_command: str, script_name: st
             auth_timeout=12,
             banner_timeout=12,
         )
-        _stdin, stdout, stderr = client.exec_command(remote_command, timeout=20)
-        exit_status = stdout.channel.recv_exit_status()
+        _stdin, stdout, stderr = client.exec_command(remote_command, timeout=timeout)
+        stdout.channel.settimeout(timeout)
         out = stdout.read().decode("utf-8", errors="replace").strip()
         err = stderr.read().decode("utf-8", errors="replace").strip()
+        exit_status = stdout.channel.recv_exit_status()
     except SshLaunchError:
         raise
     except Exception as exc:
         raise SshLaunchError(_friendly_ssh_error(host, exc)) from exc
     finally:
         client.close()
+    return exit_status, out, err
 
+
+def launch_remote_script(target: SshTarget, remote_command: str, script_name: str) -> SshLaunchResult:
+    """Open an SSH session and start the task script on the device."""
+    host = target.host.strip()
+    exit_status, out, err = run_remote_command(target, remote_command, timeout=20)
     if exit_status != 0:
         detail = err or out or f"remote exit status {exit_status}"
         raise SshLaunchError(f"Remote start of {script_name} failed: {detail}")

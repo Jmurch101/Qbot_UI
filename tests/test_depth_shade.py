@@ -42,3 +42,8 @@ class DepthShadeTest(unittest.TestCase):
         self.assertEqual(gray.image.format(), QImage.Format.Format_Grayscale8)
         self.assertEqual(gray.detail, "")
         self.assertEqual(gray.image.pixelColor(0, 0).red(), 90)
+
+        dark = np.full((200, 320, 1), 20, dtype=np.uint8)
+        lifted = codec.present(ProbeContract.DOWNWARD, dark.tobytes())
+        self.assertGreater(lifted.image.pixelColor(0, 0).red(), 100)
+        self.assertIn("brightened", lifted.detail)

@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import base64
+import ipaddress
+import re
 from dataclasses import dataclass
 
 from qbotui.contract import ProbeStream
 from qbotui.observers import ObserverCatalog, ObserverProfile
+
+# Lab scripts assign both addresses on one line. Only ipHost is replaced.
+IP_HOST_ASSIGNMENT = re.compile(
+    r"ipHost\s*,\s*ipDriver\s*=\s*['\"][^'\"]+['\"]\s*,\s*['\"][^'\"]+['\"]"
+)
 
 # Measured on qbp-66042:
 # - quick_start lives flat on Desktop
@@ -42,15 +50,98 @@ class TaskProfile:
     def window_count(self) -> int:
         return len(self.observer.panels)
 
-    @property
-    def remote_command(self) -> str:
-        script = self.startup_script.replace("'", "'\"'\"'")
-        directory = self.remote_dir.replace("'", "'\"'\"'")
-        return (
-            f"cd '{directory}' && "
-            f"nohup python3 '{script}' > /tmp/qbotui_{self.key}.log 2>&1 & "
-            f"echo $!"
+    def remote_command(self, ip_host: str) -> str:
+        """Stage a temp copy aimed at this laptop, then detach the lab script.
+
+        The original file on the QBot is left unchanged. The shell prints the
+        new pid and exits, so SSH does not stay open for the 90 second loop.
+        Call this only after the PC listeners are already waiting.
+        """
+        normalized = str(ipaddress.IPv4Address(ip_host.strip()))
+        script = _shell_quote(self.startup_script)
+        directory = _shell_quote(self.remote_dir)
+        staged = _shell_quote(f"/tmp/qbotui_{self.key}.py")
+        pattern_b64 = base64.b64encode(IP_HOST_ASSIGNMENT.pattern.encode()).decode()
+        replacement = f"ipHost, ipDriver = '{normalized}', 'localhost'"
+        replacement_b64 = base64.b64encode(replacement.encode()).decode()
+        patch = (
+            "import base64, pathlib, re, sys\n"
+            "src = pathlib.Path(sys.argv[1]).read_text()\n"
+            "pattern = base64.b64decode(sys.argv[2]).decode()\n"
+            "repl = base64.b64decode(sys.argv[3]).decode()\n"
+            "out, count = re.subn(pattern, repl, src, count=1)\n"
+            "if count != 1:\n"
+            "    sys.stderr.write('ipHost assignment not found\\n')\n"
+            "    sys.exit(2)\n"
+            "pathlib.Path(sys.argv[4]).write_text(out)\n"
         )
+        pidfile = _shell_quote(f"/tmp/qbotui_{self.key}.pid")
+        log = _shell_quote(f"/tmp/qbotui_{self.key}.log")
+        detach = (
+            "import os, sys\n"
+            "script, pidfile, logfile = sys.argv[1:]\n"
+            "pid = os.fork()\n"
+            "if pid > 0:\n"
+            '    handle = open(pidfile, "w")\n'
+            "    handle.write(str(pid))\n"
+            "    handle.close()\n"
+            "    print(pid)\n"
+            "    raise SystemExit(0)\n"
+            "os.setsid()\n"
+            "log = os.open(logfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)\n"
+            "os.dup2(log, 1)\n"
+            "os.dup2(log, 2)\n"
+            'devnull = os.open("/dev/null", os.O_RDONLY)\n'
+            "os.dup2(devnull, 0)\n"
+            'os.execvp("python3", ["python3", script])\n'
+        )
+        return (
+            f"cd {directory} && "
+            f"python3 -c {_shell_quote(patch)} {script} {_shell_quote(pattern_b64)} "
+            f"{_shell_quote(replacement_b64)} {staged} && "
+            f"python3 -c {_shell_quote(detach)} {staged} {pidfile} {log}"
+        )
+
+    def remote_stop_command(self) -> str:
+        """Interrupt the staged script, then unload the platform driver.
+
+        The lab script leaves the QUARC model loaded on exit, and that model
+        is what keeps the platform light blinking. The quit command is the
+        same one quick_start runs before it deploys the driver.
+        """
+        pidfile = _shell_quote(f"/tmp/qbotui_{self.key}.pid")
+        return (
+            f"pid=$(cat {pidfile} 2>/dev/null || true); "
+            'if [ -n "$pid" ]; then '
+            'kill -INT "$pid" 2>/dev/null || true; '
+            "i=0; "
+            'while [ "$i" -lt 8 ] && kill -0 "$pid" 2>/dev/null; do '
+            "sleep 0.25; i=$((i+1)); "
+            "done; "
+            'if kill -0 "$pid" 2>/dev/null; then kill -TERM "$pid" 2>/dev/null || true; fi; '
+            "fi; "
+            "quarc_run -q -Q -t tcpip://localhost:17000 *.rt-linux_qbot_platform -d /tmp; "
+            "rc=$?; "
+            f"rm -f {pidfile}; "
+            'if [ "$rc" -ne 0 ]; then echo "driver unload failed ($rc)" >&2; exit "$rc"; fi; '
+            "echo standby"
+        )
+
+
+def rewrite_ip_host(source: str, ip_host: str) -> str:
+    """Return source with the first ipHost assignment pointed at ip_host."""
+    normalized = str(ipaddress.IPv4Address(ip_host.strip()))
+    replacement = f"ipHost, ipDriver = '{normalized}', 'localhost'"
+    updated, count = IP_HOST_ASSIGNMENT.subn(replacement, source, count=1)
+    if count != 1:
+        raise ValueError(
+            "ipHost assignment not found. Expected ipHost, ipDriver = '<ip>', 'localhost'."
+        )
+    return updated
+
+
+def _shell_quote(value: str) -> str:
+    return "'" + value.replace("'", "'\"'\"'") + "'"
 
 
 class TaskCatalog:

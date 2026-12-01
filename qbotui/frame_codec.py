@@ -128,12 +128,20 @@ class FrameCodec:
         height, width, channels = stream.shape
         decoded = self.decode_image(payload, height, width, channels)
         if channels == 3:
-            return PresentedFrame(self.qimage_from_rgb(decoded))
+            detail = ""
+            if int(decoded.max()) == 0:
+                detail = "frame is empty, camera still starting"
+            return PresentedFrame(self.qimage_from_rgb(decoded), detail)
         if stream.kind == "depth" or stream.port == ProbeContract.DEPTH.port:
             shaded = self._depth_shade.shade(decoded)
-            return PresentedFrame(self.qimage_from_rgb(shaded.image), shaded.detail)
+            detail = shaded.detail
+            if "every pixel is 0" in detail:
+                detail = f"{detail}. Camera still starting"
+            return PresentedFrame(self.qimage_from_rgb(shaded.image), detail)
         plane = decoded.reshape(decoded.shape[0], decoded.shape[1])
         plane, detail = _brighten_dark_gray(plane)
+        if not detail and int(plane.max()) == 0:
+            detail = "frame is empty, camera still starting"
         return PresentedFrame(self.qimage_from_gray(plane), detail)
 
     def frame_to_qimage(self, stream: ProbeStream, payload: bytes) -> QImage:

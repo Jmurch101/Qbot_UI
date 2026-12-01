@@ -14,6 +14,15 @@ from qbotui.observers import ObserverCatalog, ObserverProfile
 IP_HOST_ASSIGNMENT = re.compile(
     r"ipHost\s*,\s*ipDriver\s*=\s*['\"][^'\"]+['\"]\s*,\s*['\"][^'\"]+['\"]"
 )
+# The line after the driver model is loaded. 3 seconds is not enough on a
+# cold start: the cameras open before they have frames and then stay black.
+DRIVER_SETTLE = re.compile(
+    r"(qbot_platform_driver_physical\.rt-linux_qbot_platform[^\n]*\n)"
+    r"[ \t]*time\.sleep\(\s*3(?:\.0)?\s*\)"
+)
+DRIVER_SETTLE_SLEEP = "12"
+# pal and hal live here. A non-login SSH python does not get this from bashrc.
+LAB_PYTHONPATH = "/home/nvidia/Documents/Quanser/0_libraries/python"
 
 # Measured on qbp-66042:
 # - quick_start lives flat on Desktop
@@ -64,6 +73,10 @@ class TaskProfile:
         pattern_b64 = base64.b64encode(IP_HOST_ASSIGNMENT.pattern.encode()).decode()
         replacement = f"ipHost, ipDriver = '{normalized}', 'localhost'"
         replacement_b64 = base64.b64encode(replacement.encode()).decode()
+        settle_b64 = base64.b64encode(DRIVER_SETTLE.pattern.encode()).decode()
+        settle_repl_b64 = base64.b64encode(
+            f"\\1time.sleep({DRIVER_SETTLE_SLEEP})".encode()
+        ).decode()
         patch = (
             "import base64, pathlib, re, sys\n"
             "src = pathlib.Path(sys.argv[1]).read_text()\n"
@@ -73,6 +86,12 @@ class TaskProfile:
             "if count != 1:\n"
             "    sys.stderr.write('ipHost assignment not found\\n')\n"
             "    sys.exit(2)\n"
+            "settle_pat = base64.b64decode(sys.argv[5]).decode()\n"
+            "settle_repl = base64.b64decode(sys.argv[6]).decode()\n"
+            "out, settle_count = re.subn(settle_pat, settle_repl, out, count=1)\n"
+            "if settle_count != 1:\n"
+            "    sys.stderr.write('driver settle sleep not found\\n')\n"
+            "    sys.exit(3)\n"
             "pathlib.Path(sys.argv[4]).write_text(out)\n"
         )
         pidfile = _shell_quote(f"/tmp/qbotui_{self.key}.pid")
@@ -88,6 +107,9 @@ class TaskProfile:
             "    print(pid)\n"
             "    raise SystemExit(0)\n"
             "os.setsid()\n"
+            'lab = "/home/nvidia/Documents/Quanser/0_libraries/python"\n'
+            'current = os.environ.get("PYTHONPATH", "")\n'
+            'os.environ["PYTHONPATH"] = lab if not current else lab + ":" + current\n'
             "log = os.open(logfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)\n"
             "os.dup2(log, 1)\n"
             "os.dup2(log, 2)\n"
@@ -98,8 +120,14 @@ class TaskProfile:
         return (
             f"cd {directory} && "
             f"python3 -c {_shell_quote(patch)} {script} {_shell_quote(pattern_b64)} "
-            f"{_shell_quote(replacement_b64)} {staged} && "
-            f"python3 -c {_shell_quote(detach)} {staged} {pidfile} {log}"
+            f"{_shell_quote(replacement_b64)} {staged} {_shell_quote(settle_b64)} "
+            f"{_shell_quote(settle_repl_b64)} && "
+            f"python3 -c {_shell_quote(detach)} {staged} {pidfile} {log} && "
+            f"sleep 2 && pid=$(cat {pidfile}) && "
+            f'if ! kill -0 "$pid" 2>/dev/null; then '
+            f'echo "QBot script exited before the driver started" >&2; '
+            f"tail -n 40 {log} >&2; exit 3; fi && "
+            f'echo "$pid"'
         )
 
     def remote_stop_command(self) -> str:
@@ -126,6 +154,19 @@ class TaskProfile:
             'if [ "$rc" -ne 0 ]; then echo "driver unload failed ($rc)" >&2; exit "$rc"; fi; '
             "echo standby"
         )
+
+
+def prepare_lab_script(source: str, ip_host: str) -> str:
+    """Point ipHost at this laptop and give the driver time to settle."""
+    updated = rewrite_ip_host(source, ip_host)
+    settled, count = DRIVER_SETTLE.subn(
+        rf"\1time.sleep({DRIVER_SETTLE_SLEEP})",
+        updated,
+        count=1,
+    )
+    if count != 1:
+        raise ValueError("driver settle sleep not found after quarc_run -r")
+    return settled
 
 
 def rewrite_ip_host(source: str, ip_host: str) -> str:

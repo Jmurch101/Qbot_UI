@@ -7,7 +7,14 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from qbotui.tasks import DESKTOP_REMOTE_ROOT, QUANSER_REMOTE_ROOT, TaskCatalog, rewrite_ip_host
+from qbotui.tasks import (
+    DESKTOP_REMOTE_ROOT,
+    LAB_PYTHONPATH,
+    QUANSER_REMOTE_ROOT,
+    TaskCatalog,
+    prepare_lab_script,
+    rewrite_ip_host,
+)
 
 
 class TaskCatalogTest(unittest.TestCase):
@@ -54,6 +61,9 @@ class TaskCatalogTest(unittest.TestCase):
         ).decode()
         self.assertIn(encoded_ip, command)
         self.assertIn("os.fork()", command)
+        self.assertIn(LAB_PYTHONPATH, command)
+        self.assertIn("driver settle sleep not found", command)
+        self.assertIn("exited before the driver started", command)
         self.assertIn("/tmp/qbotui_play.pid", command)
         self.assertIn("/tmp/qbotui_play.py", command)
         startup = TaskCatalog.STARTUP
@@ -82,6 +92,9 @@ class TaskCatalogTest(unittest.TestCase):
             self.assertIn(f"ipHost, ipDriver = '{laptop}', 'localhost'", updated)
             self.assertNotEqual(original, updated)
             self.assertIn("ipHost, ipDriver =", original)
+            prepared = prepare_lab_script(original, laptop)
+            self.assertIn("time.sleep(12)", prepared)
+            self.assertNotIn("time.sleep(3)", prepared.split("quarc_run -r", 1)[1][:400])
 
     def test_local_quanser_scripts_exist(self) -> None:
         root = Path(__file__).resolve().parents[1] / "Quanser"

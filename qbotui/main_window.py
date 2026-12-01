@@ -10,7 +10,6 @@ from PySide6.QtWidgets import QMainWindow, QStackedWidget, QVBoxLayout, QWidget
 
 from qbotui.bind_policy import BindPolicy, BindRejected
 from qbotui.connection_panel import ConnectionPanel
-from qbotui.contract import ProbeContract
 from qbotui.feed_workspace import FeedWorkspace
 from qbotui.frame_codec import FrameCodec
 from qbotui.interface_directory import InterfaceDirectory
@@ -242,7 +241,7 @@ class QbotMainWindow(QMainWindow):
         if tile_label not in self._workspace.feeds:
             return
         stream = next(
-            (item for item in ProbeContract.STREAMS if item.label == label),
+            (item for item in self._task.streams() if item.label == label),
             None,
         )
         if stream is None:

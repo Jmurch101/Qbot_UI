@@ -17,10 +17,20 @@ def _brighten_dark_gray(plane: np.ndarray) -> tuple[np.ndarray, str]:
     come through here.
     """
     peak = int(plane.max())
-    if peak == 0 or peak >= 48:
+    if peak == 0:
         return plane, ""
-    lifted = np.clip(plane.astype(np.float32) * (200.0 / peak), 0, 255).astype(np.uint8)
-    return np.ascontiguousarray(lifted), f"display brightened from peak {peak}"
+    low = int(np.percentile(plane, 2))
+    high = int(np.percentile(plane, 98))
+    # A dim camera with some range (a floor, a line) is stretched so the
+    # shapes fill the tile. A flat frame is left alone.
+    if high - low >= 12 and high < 200:
+        scaled = (plane.astype(np.float32) - low) * (255.0 / (high - low))
+        scaled = np.clip(scaled, 0, 255).astype(np.uint8)
+        return np.ascontiguousarray(scaled), f"display stretched from {low}–{high}"
+    if peak < 48:
+        lifted = np.clip(plane.astype(np.float32) * (200.0 / peak), 0, 255).astype(np.uint8)
+        return np.ascontiguousarray(lifted), f"display brightened from peak {peak}"
+    return plane, ""
 
 
 class PresentedFrame:

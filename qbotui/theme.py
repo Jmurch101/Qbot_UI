@@ -58,6 +58,11 @@ QLabel#heroSubtitle {{
     color: {CYAN};
 }}
 
+QLabel#islLogo {{
+    background: transparent;
+    border: none;
+}}
+
 QLabel#initStatusNote {{
     background-color: #061428;
     border: 1px solid {BORDER_SOFT};

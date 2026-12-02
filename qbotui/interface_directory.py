@@ -143,6 +143,29 @@ _PosixIfAddrs._fields_ = (
 )
 
 
+LAB_PREFIX = "192.168.2."
+_WIFI_HINTS = ("wi-fi", "wifi", "wlan", "wireless", "airport")
+
+
+def choose_lab_address(rows: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """Pick this computer's Quanser_UVS address from enumerated adapters.
+
+    The lab robots dial 192.168.2.x. Wi-Fi wins when both Wi-Fi and Ethernet
+    are on that subnet.
+    """
+    lab = [(name, ip) for name, ip in rows if ip.startswith(LAB_PREFIX)]
+    if not lab:
+        return None
+
+    def rank(item: tuple[str, str]) -> tuple[int, str]:
+        name = item[0].lower()
+        wifi = 0 if any(hint in name for hint in _WIFI_HINTS) else 1
+        return (wifi, name)
+
+    lab.sort(key=rank)
+    return lab[0]
+
+
 class InterfaceDirectory:
     """Walk OS adapters and return (friendly_name, ipv4) rows."""
 

@@ -46,11 +46,12 @@ class OffscreenWindowTest(unittest.TestCase):
             window.show()
             app.processEvents()
             self.assertEqual(len(window.findChildren(FeedTile)), 4)
-            self.assertFalse(window._address_list.operator_chose)
+            self.assertIsNotNone(window.findChild(QLabel, "islLogo"))
             window._connect_session()
-            self.assertIsNone(window._viewer.confirmed_address)
             self.assertFalse(window._viewer.listeners_active)
-            self.assertEqual(window._address_list.currentIndex(), 0)
+            confirmed = window._viewer.confirmed_address
+            if confirmed is not None:
+                self.assertTrue(confirmed.startswith("192.168.2."))
             host = window.findChild(QLabel, "ipHostLabel")
             self.assertIsNotNone(host)
             assert host is not None
@@ -84,11 +85,10 @@ class OffscreenWindowTest(unittest.TestCase):
             self.assertIsNotNone(open_platform)
             assert open_platform is not None
             self.assertIn("platform", open_platform.text().lower())
-            confirm = window.findChild(QPushButton, "verifySshButton")
-            self.assertIsNotNone(confirm)
-            assert confirm is not None
-            self.assertIn("laptop", confirm.text().lower())
-            confirm.click()
+            refresh = window.findChild(QPushButton, "refreshAddressesButton")
+            self.assertIsNotNone(refresh)
+            assert refresh is not None
+            refresh.click()
             app.processEvents()
             assert note is not None
             self.assertTrue(len(note.text()) > 10)

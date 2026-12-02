@@ -69,6 +69,23 @@ class LabViewTest(unittest.TestCase):
         self.assertGreater(mark.red(), 180)
         self.assertGreater(mark.green(), 80)
 
+    def test_obstacle_plot_draws_focus_and_safety_arc(self) -> None:
+        points = np.zeros((420, 2), dtype="<f4")
+        points[:102, 0] = 2.0
+        points[:102, 1] = np.linspace(-0.4, 0.4, 102, dtype=np.float32)
+        presented = FrameCodec().present_obstacle_plot(points)
+        self.assertIn("safety arc 1.0 m", presented.detail)
+        self.assertEqual(presented.image.width(), 400)
+        measured = presented.image.pixelColor(200, 100)
+        safety = presented.image.pixelColor(200, 150)
+        self.assertGreater(measured.red(), 160)
+        self.assertGreater(safety.blue(), 160)
+        self.assertGreater(safety.green(), 140)
+
+    def test_torn_plotting_packet_is_not_a_lidar_cloud(self) -> None:
+        noise = np.random.default_rng(0).normal(size=(410, 2)).astype("<f4") * 1e6
+        self.assertFalse(FrameCodec().lidar_plausible(noise))
+
     def test_empty_lidar_still_draws_the_chart(self) -> None:
         points = np.zeros((420, 2), dtype="<f4")
         presented = FrameCodec().present(ProbeContract.OD_LIDAR, points.tobytes())

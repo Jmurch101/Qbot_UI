@@ -12,7 +12,7 @@ from qbotui.bind_policy import BindPolicy, BindRejected
 from qbotui.connection_panel import ConnectionPanel
 from qbotui.feed_workspace import FeedWorkspace
 from qbotui.frame_codec import FrameCodec
-from qbotui.interface_directory import InterfaceDirectory
+from qbotui.interface_directory import InterfaceDirectory, choose_lab_address
 from qbotui.platform_screen import PlatformScreen
 from qbotui.ssh_launcher import SshLaunchError, SshTarget, launch_remote_script, run_remote_command
 from qbotui.tasks import TaskCatalog, TaskProfile
@@ -156,6 +156,7 @@ class QbotMainWindow(QMainWindow):
         self._ssh_worker: QThread | None = None
         self._cancel_start = threading.Event()
         self._robot_armed = False
+        self._robot_plot_live = False
 
         self._connection = ConnectionPanel()
         self._connection.refresh_requested.connect(self._reload_addresses)
@@ -246,6 +247,9 @@ class QbotMainWindow(QMainWindow):
         )
         if stream is None:
             return
+        if stream.label == "Plotting":
+            self._show_robot_plot(tile_label, stream, payload)
+            return
         try:
             presented = self._codec.present(stream, payload)
         except Exception as exc:
@@ -254,6 +258,43 @@ class QbotMainWindow(QMainWindow):
         self._workspace.show_frame(tile_label, presented.image)
         if presented.detail:
             self._workspace.set_detail(tile_label, presented.detail)
+        if (
+            stream.kind == "lidar"
+            and "Plotting" in self._workspace.feeds
+            and not self._robot_plot_live
+        ):
+            self._show_derived_plot(payload, stream.shape[0])
+
+    def _show_robot_plot(self, tile_label: str, stream, payload: bytes) -> None:
+        """Use the robot's plotting packet only when it is a real lidar cloud."""
+        try:
+            points = self._codec.decode_lidar(payload, rows=stream.shape[0])
+        except Exception as exc:
+            self._workspace.set_detail(tile_label, f"frame error: {exc}")
+            return
+        if not self._codec.lidar_plausible(points):
+            return
+        self._robot_plot_live = True
+        try:
+            presented = self._codec.present(stream, payload)
+        except Exception as exc:
+            self._workspace.set_detail(tile_label, f"frame error: {exc}")
+            return
+        self._workspace.show_frame(tile_label, presented.image)
+        if presented.detail:
+            self._workspace.set_detail(tile_label, presented.detail)
+
+    def _show_derived_plot(self, payload: bytes, rows: int) -> None:
+        """Plotting window for the lab script, which sends no rangesP/anglesP."""
+        try:
+            points = self._codec.decode_lidar(payload, rows=rows)
+            presented = self._codec.present_obstacle_plot(points)
+        except Exception as exc:
+            self._workspace.set_detail("Plotting", f"frame error: {exc}")
+            return
+        self._workspace.show_frame("Plotting", presented.image)
+        if presented.detail:
+            self._workspace.set_detail("Plotting", presented.detail)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         self._disconnect_session()
@@ -274,43 +315,44 @@ class QbotMainWindow(QMainWindow):
             rows = self._directory.list_addresses()
         except OSError as exc:
             self._address_list.replace_rows([])
-            self._show_note(f"Address enumeration failed: {exc}")
+            self._show_note(f"Could not read this computer's addresses: {exc}")
             return
         self._address_list.replace_rows(rows)
-        if not rows:
-            self._show_note("No eligible IPv4 address was enumerated.")
-        else:
+        picked = choose_lab_address(rows)
+        if picked is None:
+            if not self._viewer.listeners_active:
+                self._viewer.clear_address()
+            robot = self._connection.current_robot()
+            self._connection.set_confirmed(robot.name if robot else None, None)
             self._show_note(
-                f"Found {len(rows)} laptop address(es). Pick your Quanser_UVS 192.168.2.x IP."
+                "No 192.168.2 address on this computer. Join Quanser_UVS, then press Refresh."
             )
-
-    def _confirm_address(self) -> None:
+            self._sync_controls()
+            return
+        name, ip = picked
+        self._address_list.select_address(ip)
         if self._viewer.listeners_active:
-            self._show_note("Stop listeners before confirming a new laptop IP.")
-            return
-        if not self._connection.ssh_target().host:
-            self._show_note("Select a QBot (or type its last digits) first, then confirm the laptop IP.")
-            return
-        chosen = self._address_list.chosen_row()
-        if chosen is None:
+            current = self._viewer.confirmed_address
             self._show_note(
-                "Select this laptop’s 192.168.2.x address in step 2, then press Confirm laptop IP."
+                f"Listeners are using {current}. Stop them before switching the laptop IP."
             )
             return
-        device_name, address = chosen
         try:
-            confirmed = self._viewer.confirm_address(address)
+            confirmed = self._viewer.confirm_address(ip)
         except BindRejected as exc:
             self._show_note(str(exc))
             return
-        self._device_name = device_name
+        self._device_name = name
         robot = self._connection.current_robot()
-        name = robot.name if robot else device_name
-        self._connection.set_confirmed(name, confirmed)
+        shown = robot.name if robot else name
+        self._connection.set_confirmed(shown, confirmed)
         self._show_note(
-            f"Laptop IP confirmed as ipHost {confirmed}. Press START to listen and run the script on the QBot."
+            f"Laptop IP set to {confirmed} ({name}). The QBot dials this address."
         )
         self._sync_controls()
+
+    def _confirm_address(self) -> None:
+        self._reload_addresses()
 
     def _execute_task(self) -> None:
         task = self._connection.current_task()
@@ -327,6 +369,7 @@ class QbotMainWindow(QMainWindow):
 
     def _apply_task(self, task: TaskProfile) -> None:
         self._codec.reset()
+        self._robot_plot_live = False
         self._task = task
         try:
             self._viewer.set_streams(task.streams())
@@ -348,7 +391,7 @@ class QbotMainWindow(QMainWindow):
             self._show_note("Select a QBot, or type the last digits of its 192.168.2 address.")
             return
         if self._viewer.confirmed_address is None:
-            self._confirm_address()
+            self._reload_addresses()
             if self._viewer.confirmed_address is None:
                 return
         if not ssh_target.username:

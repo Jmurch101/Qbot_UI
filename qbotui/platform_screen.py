@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from qbotui.branding import isl_logo
 from qbotui.feed_workspace import FeedWorkspace
 from qbotui.status_board import StatusBoard
 
@@ -63,8 +64,10 @@ class PlatformScreen(QWidget):
         self._back.clicked.connect(self.back_requested.emit)
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(12)
         header.addWidget(title, 1)
         header.addWidget(self._back, 0, Qt.AlignmentFlag.AlignRight)
+        header.addWidget(isl_logo(52), 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         # WINDOWS cell — feed mosaic fills the section.
         windows_card, windows_layout = _section("WINDOWS")

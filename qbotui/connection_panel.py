@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from qbotui.address_chooser import AddressChooser
+from qbotui.branding import isl_logo
 from qbotui.robots import LAB_SUBNET, RobotCatalog, RobotProfile, host_from_last_digits
 from qbotui.ssh_launcher import SshTarget
 from qbotui.tasks import TaskCatalog, TaskProfile
@@ -66,16 +67,20 @@ class ConnectionPanel(QWidget):
         self.hero = QFrame()
         self.hero.setObjectName("initHero")
         self.hero.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        hero_layout = QVBoxLayout(self.hero)
-        hero_layout.setContentsMargins(20, 14, 20, 14)
-        hero_layout.setSpacing(4)
+        hero_layout = QHBoxLayout(self.hero)
+        hero_layout.setContentsMargins(20, 12, 16, 12)
+        hero_layout.setSpacing(12)
+        titles = QVBoxLayout()
+        titles.setSpacing(4)
         app_title = QLabel("QBOT PLATFORM")
         app_title.setObjectName("heroTitle")
         app_sub = QLabel("Connect a QBot, then start its lab script from this PC")
         app_sub.setObjectName("heroSubtitle")
         app_sub.setWordWrap(True)
-        hero_layout.addWidget(app_title)
-        hero_layout.addWidget(app_sub)
+        titles.addWidget(app_title)
+        titles.addWidget(app_sub)
+        hero_layout.addLayout(titles, 1)
+        hero_layout.addWidget(isl_logo(58), 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
         # Kept for older layout / chrome hooks.
         self.header = QWidget()
@@ -137,8 +142,8 @@ class ConnectionPanel(QWidget):
         form.addSpacing(6)
         form.addWidget(
             _field_label(
-                "2. This laptop’s IP on Quanser_UVS — the address the robot dials (ipHost). "
-                "Use your 192.168.2.x Wi‑Fi address, not Ethernet / Cursor."
+                "2. This computer’s lab IP — detected automatically on 192.168.2 "
+                "(the address ipconfig shows for Quanser_UVS). The QBot dials it as ipHost."
             )
         )
         self._addresses = AddressChooser()
@@ -152,13 +157,7 @@ class ConnectionPanel(QWidget):
         address_row.addWidget(self._refresh)
         form.addLayout(address_row)
 
-        self._confirm = QPushButton("Confirm laptop IP")
-        self._confirm.setObjectName("verifySshButton")
-        self._confirm.setMinimumHeight(40)
-        self._confirm.clicked.connect(self.confirm_requested.emit)
-        form.addWidget(self._confirm)
-
-        self._ip_host = QLabel("Laptop ipHost · not confirmed yet")
+        self._ip_host = QLabel("Laptop ipHost · looking for 192.168.2.x")
         self._ip_host.setObjectName("ipHostLabel")
         self._ip_host.setWordWrap(True)
         self._ip_host.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -317,7 +316,6 @@ class ConnectionPanel(QWidget):
     def set_address_enabled(self, enabled: bool) -> None:
         self._addresses.setEnabled(enabled)
         self._refresh.setEnabled(enabled)
-        self._confirm.setEnabled(enabled)
 
     def set_listening(self, listening: bool) -> None:
         self._listening = listening
@@ -348,7 +346,7 @@ class ConnectionPanel(QWidget):
             self._set_panel_state("events", True)
             self._set_panel_state("diagnostics", True)
         else:
-            self._ip_host.setText("Laptop ipHost · not confirmed yet")
+            self._ip_host.setText("Laptop ipHost · no 192.168.2 address on this computer")
             self._verified = False
             self._verified_badge.setText("LAPTOP IP · NOT CONFIRMED")
             self._verified_badge.setObjectName("unverifiedBadge")
@@ -443,7 +441,8 @@ class ConnectionPanel(QWidget):
         if not text.startswith(marker):
             return None
         value = text[len(marker) :].strip()
-        if not value or value == "not confirmed yet":
+        parts = value.split(".")
+        if len(parts) != 4 or not all(part.isdigit() and 0 <= int(part) <= 255 for part in parts):
             return None
         return value
 

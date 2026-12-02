@@ -67,6 +67,12 @@ class Viewer(QObject):
         self._active_labels = frozenset(labels)
         self.servers_changed.emit()
 
+    def clear_address(self) -> None:
+        """Forget the detected laptop IP. Only while listeners are stopped."""
+        if self._active:
+            raise BindRejected("Changing address is allowed only while servers are stopped")
+        self._policy.release()
+
     def confirm_address(self, host: str) -> str:
         if self._active:
             raise BindRejected("Changing address is allowed only while servers are stopped")

@@ -118,11 +118,55 @@ class FrameCodec:
         Matches the object-detection observer (frameSize 400, pixelsPerMeter 50).
         Returns RGB. Zero-length returns stay off the chart so the rings remain visible.
         """
+        cloud = self._as_cloud(points)
+        canvas = self._polar_canvas()
+        self._stamp_points(canvas, cloud[:, 0], cloud[:, 1], color_rgb)
+        return cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
+
+    def lidar_plausible(self, points: np.ndarray) -> bool:
+        """True when a plotting packet looks like ranges and angles, not a torn frame."""
+        cloud = np.asarray(points, dtype=np.float64)
+        if cloud.ndim != 2 or cloud.shape[1] != 2 or cloud.shape[0] < 20:
+            return False
+        distance = cloud[:, 0]
+        angle = cloud[:, 1]
+        finite = np.isfinite(distance) & np.isfinite(angle)
+        usable = finite & (distance > 0.05) & (distance < 12.0) & (np.abs(angle) < 7.0)
+        if int(usable.sum()) < 20 or float(usable.mean()) < 0.45:
+            return False
+        median = float(np.median(distance[usable]))
+        return 0.05 <= median <= 8.0
+
+    def present_obstacle_plot(self, points: np.ndarray) -> PresentedFrame:
+        """Focus sector plus the 1 m safety arc from QBPRanging.detect_obstacle.
+
+        The lab script leaves rangesP and anglesP empty, so the Plotting
+        window is drawn from the raw scan that does arrive. The first 205
+        samples are the front half, and the first 102 of those are the
+        focus region the template plots.
+        """
+        cloud = self._as_cloud(points)
+        front = cloud[: min(205, cloud.shape[0])]
+        count = min(102, front.shape[0])
+        measured = front[:count]
+        safety_range = np.full(count, 1.0, dtype=np.float64)
+        safety_angle = measured[:, 1]
+        canvas = self._polar_canvas()
+        self._stamp_arc(canvas, safety_range, safety_angle, (80, 220, 255))
+        self._stamp_points(canvas, measured[:, 0], measured[:, 1], (255, 176, 48))
+        detail = f"focus {count} pts · safety arc 1.0 m"
+        return PresentedFrame(self.qimage_from_rgb(cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)), detail)
+
+    def _as_cloud(self, points: np.ndarray) -> np.ndarray:
         cloud = np.asarray(points, dtype=np.float64)
         if cloud.ndim != 2 or cloud.shape[1] != 2:
             raise ValueError("lidar points must be (N, 2)")
+        return cloud
+
+    def _polar_canvas(self) -> np.ndarray:
+        """BGR chart with range rings. Forward is up. 50 px per meter."""
         canvas = np.zeros((self.CANVAS, self.CANVAS, 3), dtype=np.uint8)
-        canvas[:] = (28, 16, 6)  # BGR, converted to RGB at the end
+        canvas[:] = (28, 16, 6)
         center = (self.OFFSET, self.OFFSET)
         ring = (90, 70, 40)
         for meters in (1, 2, 3, 4):
@@ -130,8 +174,10 @@ class FrameCodec:
             if radius < self.CANVAS:
                 cv2.circle(canvas, center, radius, ring, 1, lineType=cv2.LINE_AA)
         cv2.line(canvas, center, (self.OFFSET, 16), ring, 1, lineType=cv2.LINE_AA)
-        distance = cloud[:, 0]
-        angle = cloud[:, 1]
+        cv2.circle(canvas, center, 4, (255, 180, 80), -1, lineType=cv2.LINE_AA)
+        return canvas
+
+    def _polar_pixels(self, distance: np.ndarray, angle: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         valid = np.isfinite(distance) & np.isfinite(angle) & (distance > 0.05)
         row = np.clip(
             self.OFFSET - self.PIXELS_PER_METER * distance * np.cos(angle),
@@ -143,11 +189,34 @@ class FrameCodec:
             0,
             self.CANVAS - 1,
         ).astype(np.int32)
+        return col, row, valid
+
+    def _stamp_points(
+        self,
+        canvas: np.ndarray,
+        distance: np.ndarray,
+        angle: np.ndarray,
+        color_rgb: tuple[int, int, int],
+    ) -> None:
+        col, row, valid = self._polar_pixels(distance, angle)
         bgr = (int(color_rgb[2]), int(color_rgb[1]), int(color_rgb[0]))
         for y, x in zip(row[valid], col[valid]):
             cv2.circle(canvas, (int(x), int(y)), 3, bgr, -1, lineType=cv2.LINE_AA)
-        cv2.circle(canvas, center, 4, (255, 180, 80), -1, lineType=cv2.LINE_AA)
-        return cv2.cvtColor(canvas, cv2.COLOR_BGR2RGB)
+
+    def _stamp_arc(
+        self,
+        canvas: np.ndarray,
+        distance: np.ndarray,
+        angle: np.ndarray,
+        color_rgb: tuple[int, int, int],
+    ) -> None:
+        col, row, valid = self._polar_pixels(distance, angle)
+        if int(valid.sum()) < 2:
+            return
+        order = np.argsort(np.asarray(angle, dtype=np.float64)[valid])
+        pts = np.column_stack((col[valid][order], row[valid][order])).astype(np.int32)
+        bgr = (int(color_rgb[2]), int(color_rgb[1]), int(color_rgb[0]))
+        cv2.polylines(canvas, [pts], False, bgr, 2, cv2.LINE_AA)
 
     def qimage_from_gray(self, image: np.ndarray) -> QImage:
         plane = np.ascontiguousarray(image, dtype=np.uint8)

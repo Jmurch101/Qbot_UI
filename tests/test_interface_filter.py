@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 import unittest
 
-from qbotui.interface_directory import InterfaceDirectory
+from qbotui.interface_directory import InterfaceDirectory, choose_lab_address
 
 
 class InterfaceFilterTest(unittest.TestCase):
@@ -35,6 +35,15 @@ class InterfaceFilterTest(unittest.TestCase):
         ]
         self.assertEqual(kept, [("up", "10.0.0.8")])
         self.assertFalse(hasattr(directory, "selected"))
+
+    def test_lab_address_prefers_wifi_on_the_robot_subnet(self) -> None:
+        rows = [
+            ("Ethernet", "10.0.0.8"),
+            ("Ethernet 2", "192.168.2.20"),
+            ("Wi-Fi", "192.168.2.204"),
+        ]
+        self.assertEqual(choose_lab_address(rows), ("Wi-Fi", "192.168.2.204"))
+        self.assertIsNone(choose_lab_address([("Ethernet", "10.0.0.8")]))
 
     def test_ipv4_is_bytes_two_through_six_of_sa_data(self) -> None:
         directory = InterfaceDirectory()

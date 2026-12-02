@@ -55,6 +55,16 @@ class AddressChooser(QComboBox):
             self.setEditText("")
         self.blockSignals(False)
 
+    def select_address(self, ipv4: str) -> bool:
+        """Show the adapter row that matches an address chosen for this computer."""
+        for index in range(1, self.count()):
+            data = self.itemData(index, Qt.ItemDataRole.UserRole)
+            if isinstance(data, tuple) and len(data) == 2 and data[1] == ipv4:
+                self.setCurrentIndex(index)
+                self._operator_chose = True
+                return True
+        return False
+
     def chosen_address(self) -> str | None:
         chosen = self.chosen_row()
         if chosen is None:

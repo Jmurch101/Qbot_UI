@@ -19,3 +19,6 @@ qbotui = "qbotui.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["qbotui*"]
+
+[tool.setuptools.package-data]
+qbotui = ["assets/*.png"]

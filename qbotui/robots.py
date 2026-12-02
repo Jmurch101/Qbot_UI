@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# Every lab QBot is on this subnet. The picker asks only for the last digits.
+LAB_SUBNET = "192.168.2."
+
 
 @dataclass(frozen=True)
 class RobotProfile:
@@ -14,8 +17,23 @@ class RobotProfile:
     host: str
 
     @property
+    def last_digits(self) -> str:
+        return self.host.rsplit(".", 1)[-1]
+
+    @property
     def label(self) -> str:
-        return f"{self.name}  ·  {self.host}"
+        return f"{self.name}  ·  {self.last_digits}"
+
+
+def host_from_last_digits(digits: str) -> str:
+    """Build 192.168.2.x from the last octet the operator typed."""
+    text = digits.strip().lstrip(".")
+    if not text.isdigit():
+        raise ValueError("Type the last digits of the QBot, for example 145")
+    octet = int(text)
+    if not 0 <= octet <= 255:
+        raise ValueError("Last digits must be a number from 0 to 255")
+    return f"{LAB_SUBNET}{octet}"
 
 
 class RobotCatalog:

@@ -14,12 +14,13 @@ class ProbeStream:
     byte_count: int
     kind: str
     shape: tuple[int, ...]
+    signals: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.kind == "lidar":
             rows = self.shape[0]
             expected = rows * 2 * 4
-        elif self.kind in ("gray", "bgr", "depth"):
+        elif self.kind in ("gray", "bgr", "depth", "binary"):
             expected = 1
             for axis in self.shape:
                 expected *= axis
@@ -87,6 +88,7 @@ class ProbeContract:
         40,
         "scope",
         (5,),  # timestamp + 4 signals
+        ("Left cmd", "Right cmd", "Left meas", "Right meas"),
     )
     BODY_SCOPE = ProbeStream(
         "Body Speed Plot",
@@ -94,6 +96,7 @@ class ProbeContract:
         32,
         "scope",
         (4,),  # timestamp + 3 signals
+        ("Forward", "Turn", "Gyro"),
     )
     KIN_RAW = ProbeStream(
         "Downward Facing Raw",
@@ -115,8 +118,8 @@ class ProbeContract:
         "Downward Facing Binary",
         18802,
         16000,
-        "gray",
-        (50, 320, 1),  # scalingFactor 1
+        "binary",
+        (50, 320, 1),  # scalingFactor 1, often 0/1 rather than 0/255
     )
 
     # --- SP1 l4 object detection ---

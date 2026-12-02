@@ -74,7 +74,8 @@ class OffscreenWindowTest(unittest.TestCase):
             assert ssh_host is not None
             robot_combo.setCurrentIndex(1)
             app.processEvents()
-            self.assertEqual(ssh_host.text(), RobotCatalog.ALL[0].host)
+            self.assertEqual(ssh_host.text(), RobotCatalog.ALL[0].last_digits)
+            self.assertEqual(window._connection.ssh_target().host, RobotCatalog.ALL[0].host)
             start = window.findChild(QPushButton, "startListenersButton")
             self.assertIsNotNone(start)
             assert start is not None

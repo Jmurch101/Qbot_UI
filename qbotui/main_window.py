@@ -289,7 +289,7 @@ class QbotMainWindow(QMainWindow):
             self._show_note("Stop listeners before confirming a new laptop IP.")
             return
         if not self._connection.ssh_target().host:
-            self._show_note("Select a QBot first (step 1), then confirm the laptop IP.")
+            self._show_note("Select a QBot (or type its last digits) first, then confirm the laptop IP.")
             return
         chosen = self._address_list.chosen_row()
         if chosen is None:
@@ -326,6 +326,7 @@ class QbotMainWindow(QMainWindow):
         self._apply_task(TaskCatalog.by_key(key))
 
     def _apply_task(self, task: TaskProfile) -> None:
+        self._codec.reset()
         self._task = task
         try:
             self._viewer.set_streams(task.streams())
@@ -344,7 +345,7 @@ class QbotMainWindow(QMainWindow):
             return
         ssh_target = self._connection.ssh_target()
         if not ssh_target.host:
-            self._show_note("Select a QBot in step 1 (or type the robot IP).")
+            self._show_note("Select a QBot, or type the last digits of its 192.168.2 address.")
             return
         if self._viewer.confirmed_address is None:
             self._confirm_address()

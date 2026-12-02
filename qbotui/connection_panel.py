@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QBoxLayout,
     QComboBox,
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from qbotui.address_chooser import AddressChooser
-from qbotui.robots import RobotCatalog, RobotProfile
+from qbotui.robots import LAB_SUBNET, RobotCatalog, RobotProfile, host_from_last_digits
 from qbotui.ssh_launcher import SshTarget
 from qbotui.tasks import TaskCatalog, TaskProfile
 
@@ -90,7 +91,10 @@ class ConnectionPanel(QWidget):
         self.devices_card = self.device_card
 
         # --- Step 1: robot ---
-        form.addWidget(_field_label("1. QBot (robot) — pick the robot; its IP fills in below"))
+        self._syncing_host = False
+        form.addWidget(
+            _field_label("1. QBot — every robot is on 192.168.2. Pick one, or type the last digits.")
+        )
         self._robot = QComboBox()
         self._robot.setObjectName("robotCombo")
         self._robot.addItem("Select a QBot…", None)
@@ -99,12 +103,22 @@ class ConnectionPanel(QWidget):
         self._robot.currentIndexChanged.connect(self._on_robot_changed)
         form.addWidget(self._robot)
 
-        form.addWidget(_field_label("Robot IP (SSH host) — where the app logs in"))
+        form.addWidget(_field_label("Last digits of the robot IP"))
+        host_row = QHBoxLayout()
+        host_row.setSpacing(8)
+        prefix = QLabel(LAB_SUBNET)
+        prefix.setObjectName("robotPrefixLabel")
         self._ssh_host = QLineEdit()
         self._ssh_host.setObjectName("sshHostEdit")
-        self._ssh_host.setPlaceholderText("Choose a QBot above, or type an IP")
-        self._ssh_host.setClearButtonEnabled(True)
-        form.addWidget(self._ssh_host)
+        self._ssh_host.setPlaceholderText("145")
+        self._ssh_host.setMaxLength(3)
+        self._ssh_host.setFixedWidth(72)
+        self._ssh_host.setValidator(QIntValidator(0, 255, self))
+        self._ssh_host.textChanged.connect(self._on_digits_edited)
+        host_row.addWidget(prefix)
+        host_row.addWidget(self._ssh_host)
+        host_row.addStretch(1)
+        form.addLayout(host_row)
 
         ssh_row = QHBoxLayout()
         ssh_row.setSpacing(8)
@@ -272,9 +286,16 @@ class ConnectionPanel(QWidget):
             return None
         return RobotCatalog.by_key(key)
 
+    def robot_host(self) -> str:
+        """Full 192.168.2.x address from the last digits the operator entered."""
+        try:
+            return host_from_last_digits(self._ssh_host.text())
+        except ValueError:
+            return ""
+
     def ssh_target(self) -> SshTarget:
         return SshTarget(
-            host=self._ssh_host.text().strip(),
+            host=self.robot_host(),
             username=self._ssh_user.text().strip(),
             password=self._ssh_password.text(),
         )
@@ -337,7 +358,7 @@ class ConnectionPanel(QWidget):
         self.style().polish(self._verified_badge)
         robot = self.current_robot()
         device = robot.name if robot else (device_name if device_name else "No QBot selected")
-        robot_ip = self._ssh_host.text().strip() or (robot.host if robot else "—")
+        robot_ip = self.robot_host() or "—"
         if address:
             self._device.setText(
                 f"{device}\nRobot IP: {robot_ip}\nLaptop IP (ipHost): {address}"
@@ -389,12 +410,32 @@ class ConnectionPanel(QWidget):
         self.style().polish(mark)
 
     def _on_robot_changed(self, _index: int) -> None:
+        if self._syncing_host:
+            return
         robot = self.current_robot()
         if robot is None:
             self.set_confirmed(None, self._confirmed_address())
             return
-        self._ssh_host.setText(robot.host)
+        self._syncing_host = True
+        self._ssh_host.setText(robot.last_digits)
+        self._syncing_host = False
         self.set_confirmed(robot.name, self._confirmed_address())
+
+    def _on_digits_edited(self, _text: str) -> None:
+        if self._syncing_host:
+            return
+        match = RobotCatalog.by_host(self.robot_host())
+        self._syncing_host = True
+        if match is None:
+            if self._robot.currentIndex() != 0:
+                self._robot.setCurrentIndex(0)
+        else:
+            index = self._robot.findData(match.key)
+            if index >= 0 and index != self._robot.currentIndex():
+                self._robot.setCurrentIndex(index)
+        self._syncing_host = False
+        robot = self.current_robot()
+        self.set_confirmed(robot.name if robot else None, self._confirmed_address())
 
     def _confirmed_address(self) -> str | None:
         text = self._ip_host.text()

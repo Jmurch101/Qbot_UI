@@ -58,7 +58,7 @@ class Coach(QWidget):
         )
         steps = (
             "1. Choose a task. Window count, observer layout, and startup script follow the task.",
-            "2. Enter the SSH host for the robot device you want to start.",
+            "2. Pick a QBot or type the last digits of its 192.168.2 address.",
             "3. Choose the PC IPv4 that the robot will dial as ipHost.",
             "4. Connect starts listeners for this task's ports, then SSHs to run the startup script.",
             f"5. Remote command directory: {task.remote_dir}",

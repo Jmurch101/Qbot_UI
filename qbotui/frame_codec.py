@@ -266,6 +266,35 @@ class FrameCodec:
             detail = "frame is empty, camera still starting"
         return PresentedFrame(self.qimage_from_gray(plane), detail)
 
+    def binary_plausible(self, plane: np.ndarray) -> bool:
+        """A line mask is a few levels, not a grayscale camera frame."""
+        flat = np.asarray(plane).reshape(-1)
+        if flat.size == 0 or int(flat.max()) == 0:
+            return False
+        return int(np.unique(flat).size) <= 8
+
+    def present_line_binary(self, raw: np.ndarray) -> PresentedFrame:
+        """White-on-black line from the downward raw frame.
+
+        line_following.py leaves ``binary = None``, so the binary display
+        is never sent. The dark tape is the line; pixels well below the
+        bright floor are marked white.
+        """
+        plane = np.asarray(raw, dtype=np.uint8)
+        if plane.ndim == 3 and plane.shape[2] == 1:
+            plane = plane.reshape(plane.shape[0], plane.shape[1])
+        if plane.ndim != 2:
+            raise ValueError("downward image must be grayscale")
+        if int(plane.max()) == 0:
+            return PresentedFrame(self.qimage_from_gray(plane), "binary frame is empty")
+        floor = float(np.percentile(plane, 75))
+        cutoff = floor * 0.55
+        mask = np.where(plane.astype(np.float32) <= cutoff, 255, 0).astype(np.uint8)
+        return PresentedFrame(
+            self.qimage_from_gray(np.ascontiguousarray(mask)),
+            "binary from raw · white is the line",
+        )
+
     def _present_binary(self, decoded: np.ndarray) -> PresentedFrame:
         """Downward binary is a short 50×320 mask, often 0/1. Stretch it to a visible strip."""
         plane = decoded.reshape(decoded.shape[0], decoded.shape[1])

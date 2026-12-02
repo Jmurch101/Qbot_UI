@@ -157,6 +157,7 @@ class QbotMainWindow(QMainWindow):
         self._cancel_start = threading.Event()
         self._robot_armed = False
         self._robot_plot_live = False
+        self._binary_live = False
 
         self._connection = ConnectionPanel()
         self._connection.refresh_requested.connect(self._reload_addresses)
@@ -250,6 +251,9 @@ class QbotMainWindow(QMainWindow):
         if stream.label == "Plotting":
             self._show_robot_plot(tile_label, stream, payload)
             return
+        if stream.label == "Downward Facing Binary":
+            self._show_robot_binary(tile_label, stream, payload)
+            return
         try:
             presented = self._codec.present(stream, payload)
         except Exception as exc:
@@ -264,6 +268,12 @@ class QbotMainWindow(QMainWindow):
             and not self._robot_plot_live
         ):
             self._show_derived_plot(payload, stream.shape[0])
+        if (
+            stream.label == "Downward Facing Raw"
+            and "Downward Facing Binary" in self._workspace.feeds
+            and not self._binary_live
+        ):
+            self._show_derived_binary(payload, stream)
 
     def _show_robot_plot(self, tile_label: str, stream, payload: bytes) -> None:
         """Use the robot's plotting packet only when it is a real lidar cloud."""
@@ -283,6 +293,33 @@ class QbotMainWindow(QMainWindow):
         self._workspace.show_frame(tile_label, presented.image)
         if presented.detail:
             self._workspace.set_detail(tile_label, presented.detail)
+
+    def _show_robot_binary(self, tile_label: str, stream, payload: bytes) -> None:
+        """Show the robot's binary mask when it is a real threshold image."""
+        try:
+            presented = self._codec.present(stream, payload)
+            plane = self._codec.decode_image(payload, *stream.shape)
+        except Exception as exc:
+            self._workspace.set_detail(tile_label, f"frame error: {exc}")
+            return
+        if not self._codec.binary_plausible(plane):
+            return
+        self._binary_live = True
+        self._workspace.show_frame(tile_label, presented.image)
+        if presented.detail:
+            self._workspace.set_detail(tile_label, presented.detail)
+
+    def _show_derived_binary(self, payload: bytes, stream) -> None:
+        """Binary window for the lab script, which sends no binary image."""
+        try:
+            decoded = self._codec.decode_image(payload, *stream.shape)
+            presented = self._codec.present_line_binary(decoded)
+        except Exception as exc:
+            self._workspace.set_detail("Downward Facing Binary", f"frame error: {exc}")
+            return
+        self._workspace.show_frame("Downward Facing Binary", presented.image)
+        if presented.detail:
+            self._workspace.set_detail("Downward Facing Binary", presented.detail)
 
     def _show_derived_plot(self, payload: bytes, rows: int) -> None:
         """Plotting window for the lab script, which sends no rangesP/anglesP."""
@@ -370,6 +407,7 @@ class QbotMainWindow(QMainWindow):
     def _apply_task(self, task: TaskProfile) -> None:
         self._codec.reset()
         self._robot_plot_live = False
+        self._binary_live = False
         self._task = task
         try:
             self._viewer.set_streams(task.streams())

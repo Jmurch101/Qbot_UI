@@ -51,6 +51,14 @@ class LabViewTest(unittest.TestCase):
         self.assertEqual(presented.image.pixelColor(10, 10).red(), 0)
         self.assertIn("white is the line", presented.detail)
 
+    def test_binary_is_derived_from_the_dark_line(self) -> None:
+        raw = np.full((100, 160, 1), 160, dtype=np.uint8)
+        raw[40:70, 70:90] = 20
+        presented = FrameCodec().present_line_binary(raw)
+        self.assertEqual(presented.image.pixelColor(80, 55).red(), 255)
+        self.assertEqual(presented.image.pixelColor(10, 10).red(), 0)
+        self.assertIn("white is the line", presented.detail)
+
     def test_empty_binary_stays_black(self) -> None:
         plane = np.zeros((50, 320, 1), dtype=np.uint8)
         presented = FrameCodec().present(ProbeContract.LINE_BINARY, plane.tobytes())
